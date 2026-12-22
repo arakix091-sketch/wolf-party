@@ -43,7 +43,7 @@ const isWolf = r => r === 'wolf' || r === 'alpha' || r === 'cub';
 const size = r => ROLES[r].size || 1;
 // ลำดับการเรียกตอนกลางคืน first: เฉพาะคืนแรก
 const CALLS = [
-  ['cupid', 'กามเทพ', 'เลือกคู่รักสองคน', 1], ['lovers', 'คู่รัก', 'มองหน้ากันไว้ให้ดี', 1], ['mason', 'พี่น้องร่วมสาบาน', 'มองหน้ากันไว้ให้ดี', 1], ['minion', 'สมุนหมาป่า', 'ดูในมือถือว่าใครคือหมาป่า', 1],
+  ['cupid', 'กามเทพ', 'เลือกคู่รักสองคน', 1], ['lovers', 'ทุกคน', 'บังจอไว้ แล้วแตะดูว่ากามเทพจับคู่คุณหรือไม่', 1], ['mason', 'พี่น้องร่วมสาบาน', 'มองหน้ากันไว้ให้ดี', 1], ['minion', 'สมุนหมาป่า', 'ดูในมือถือว่าใครคือหมาป่า', 1],
   ['wolf', 'หมาป่า', 'เลือกคนที่จะฆ่า'], ['seer', 'ผู้หยั่งรู้', 'เลือกคนที่จะส่อง'], ['appr', 'ศิษย์ผู้หยั่งรู้', 'ดูมือถือของคุณ'], ['guard', 'บอดี้การ์ด', 'เลือกคนที่จะคุ้มกัน'],
   ['witch', 'แม่มด', 'เลือกว่าจะใช้ยาหรือไม่'], ['aura', 'ผู้เห็นออร่า', 'เลือกคนที่จะส่อง'], ['medium', 'คนทรง', 'เลือกวิญญาณที่จะถาม'], ['sorc', 'แม่มดดำ', 'ตามหาผู้หยั่งรู้'],
   ['killer', 'ฆาตกรต่อเนื่อง', 'เลือกคนที่จะฆ่า'], ['cult', 'เจ้าลัทธิ', 'เลือกคนเข้าลัทธิ'], ['spell', 'นักสะกดปาก', 'เลือกคนที่จะห้ามพูด']
@@ -347,7 +347,7 @@ function wakeBots(room) { try { botClock(room); } catch (e) { console.error(e); 
 function botClock(room) {
   if (room.botTimer || room.paused !== null || !botMove(room)) return;
   const left = Math.max(0, room.endAt - Date.now()), n = room.players.filter(p => p.bot).length;
-  const wait = Math.min(['day', 'defend'].includes(room.phase) ? sec(3 + randomInt(6)) : ['night', 'wake', 'last'].includes(room.phase) ? sec(2.5 + randomInt(25) / 10) : sec(0.4 + randomInt(10) / 10), left / (n + 2));
+  const wait = Math.min(['day', 'defend'].includes(room.phase) ? sec(3 + randomInt(6)) : room.g?.step?.k === 'lovers' ? sec(0.3) : ['night', 'wake', 'last'].includes(room.phase) ? sec(2.5 + randomInt(25) / 10) : sec(0.4 + randomInt(10) / 10), left / (n + 2));
   room.botTimer = setTimeout(() => {
     room.botTimer = null; if (rooms.get(room.code) !== room || room.paused !== null) return;
     const m = botMove(room); if (!m) return;
@@ -461,15 +461,16 @@ function startNight(room) {
 function nextStep(room) {
   const g = room.g, c = g.todo.shift(); if (!c) return dawn(room);
   g.act = {}; g.stepNo = (g.stepNo || 0) + 1; g.step = { id: g.stepNo, k: c[0], name: c[1], since: Date.now() };
-  for (const p of actors(room)) g.awake.add(p.id);
+  // คู่รักหลับตาอยู่และยังไม่รู้ตัว จึงให้ทุกคนลืมตาเช็กพร้อมกัน ไม่นับเป็นการตื่นของบทใดบทหนึ่ง
+  if (c[0] !== 'lovers') for (const p of actors(room)) g.awake.add(p.id);
   speak(room, `${c[1]} ลืมตา ${c[2]}`);
   // ไม่มีใครเหลือในบทนี้ก็เรียกเหมือนเดิม แล้วรอแบบสุ่มให้คนอื่นจับไม่ได้
   const look = ['lovers', 'mason', 'minion'].includes(c[0]);
-  arm(room, sec(actors(room).length ? 4 + (look ? 10 : room.cfg.t.night) : 8 + randomInt(look ? 5 : 11)), endStep);
+  arm(room, sec(actors(room).length ? 4 + (c[0] === 'lovers' ? 18 : look ? 10 : room.cfg.t.night) : 8 + randomInt(look ? 5 : 11)), endStep);
 }
 function actors(room) {
   const g = room.g, k = g.step?.k; if (!k || g.step.sleep) return [];
-  return living(room).filter(p => k === 'wolf' ? isWolf(p.role) : k === 'lovers' ? g.lovers.includes(p.id) : p.role === k);
+  return living(room).filter(p => k === 'wolf' ? isWolf(p.role) : k === 'lovers' ? true : p.role === k);
 }
 const seerGone = room => !living(room).some(p => p.role === 'seer');
 function job(room, p) {
@@ -477,7 +478,7 @@ function job(room, p) {
   if (g.block.has(p.id) && !['lovers', 'mason', 'minion'].includes(k)) return look('คุณถูกสะกดไว้ คืนนี้ใช้พลังไม่ได้');
   switch (k) {
     case 'cupid': return { t: 'เลือกคู่รักสองคน', o: all, n: 2 };
-    case 'lovers': return look(`คู่รักของคุณคือ ${g.lovers.filter(x => x !== p.id).map(x => nm(room, x)).join('')} ถ้าคนหนึ่งตาย อีกคนตายตาม`);
+    case 'lovers': return !g.lovers.includes(p.id) ? look('คุณไม่ได้ถูกจับคู่') : look(`คู่รักของคุณคือ ${g.lovers.filter(x => x !== p.id).map(x => nm(room, x)).join('')} ถ้าคนหนึ่งตาย อีกคนตายตาม`);
     case 'mason': { const o = room.players.filter(x => x.role === 'mason' && x !== p).map(x => x.name); return look(`พี่น้องของคุณคือ ${o.join(', ')}`); }
     case 'minion': return look(`หมาป่าคือ ${room.players.filter(x => isWolf(x.role)).map(x => x.name).join(', ')}`);
     case 'wolf': {
@@ -663,7 +664,7 @@ function view(room, me) {
   if (ph === 'night') {
     const st = g.step; s.sleep = !st || !!st.sleep; s.step = st ? st.id : 0;
     if (actors(room).includes(me)) {
-      s.job = job(room, me); if (st.k === 'lovers') s.job.mate = g.lovers.find(x => x !== me.id); s.mine = g.act[me.id] || null; s.left = left;
+      s.job = job(room, me); if (st.k === 'lovers') { s.job.pair = true; if (g.lovers.includes(me.id)) s.job.mate = g.lovers.find(x => x !== me.id); } s.mine = g.act[me.id] || null; s.left = left;
       if (st.k === 'wolf') s.pack = actors(room).filter(p => p !== me && g.act[p.id]?.v).map(p => [p.id, g.act[p.id].v]);
     }
   } else if (ph !== 'end' && ph !== 'wake' && ph !== 'last' && (ph !== 'day' || isHost)) s.left = left;
