@@ -1,8 +1,8 @@
 // เกมหมาป่า: เซิร์ฟเวอร์ห้องออนไลน์ ไม่ต้องติดตั้งแพ็กเกจเพิ่ม
 // ห้องอยู่ในหน่วยความจำ ถ้าเซิร์ฟเวอร์รีสตาร์ต ห้องที่เล่นค้างจะหาย
-const http = require('http'), fs = require('fs'), path = require('path'), { randomBytes, randomInt } = require('crypto');
+const zlib = require('zlib'), http = require('http'), fs = require('fs'), path = require('path'), { randomBytes, randomInt } = require('crypto');
 
-const MIN = 5, MAX = 18;
+const MIN = 5, MAX = 30;
 const POLL_MS = +process.env.POLL_MS || 20000;   // ถือคำขอไว้รอข่าวได้นานเท่านี้
 const OFFLINE_MS = +process.env.OFFLINE_MS || 45000;
 const SPEED = +process.env.SPEED || 1;           // ใช้ตอนทดสอบ เร่งนาฬิกาทั้งเกม
@@ -248,15 +248,15 @@ function score(n, c) { const on = chosen(c), used = c.w + on.reduce((a, r) => a 
 const FAIR = 5;
 function preset(room) {
   const n = room.players.length, c = room.cfg; if (c.custom) return;
-  c.w = n < 7 ? 1 : n < 11 ? 2 : n < 16 ? 3 : 4; c.on = {};
-  for (const [r, ok] of [['seer', 1], ['guard', n > 5], ['cursed', n === 6 || n > 8], ['hunter', n > 7], ['drunk', n > 9], ['witch', n > 10], ['elder', n > 13], ['mayor', n > 15]]) if (ok) c.on[r] = true;
+  c.w = n < 7 ? 1 : n < 11 ? 2 : n < 16 ? 3 : n < 20 ? 4 : n < 25 ? 5 : n < 29 ? 6 : 7; c.on = {};
+  for (const [r, ok] of [['seer', 1], ['guard', n > 5], ['cursed', n === 6 || n > 8], ['hunter', n > 7], ['drunk', n > 9], ['witch', n > 10], ['elder', n > 13], ['mayor', n > 15], ['prince', n > 19], ['medium', n > 21], ['aura', n > 23], ['mason', n > 25], ['sick', n > 28]]) if (ok) c.on[r] = true;
 }
 // ปรับทีละอย่างจนสูสี เลือกการเปลี่ยนที่ช่วยได้มากสุดก่อน และแตะจำนวนหมาป่าก่อนแตะบทที่หัวหน้าวงเลือก
 function balance(room) {
   const n = room.players.length, c = room.cfg, did = [], touched = new Set();
   for (let i = 0; i < 16 && (problem(n, c) || Math.abs(score(n, c)) > FAIR); i++) {
     const tries = [];
-    for (const d of [-1, 1]) if (c.w + d >= 0 && c.w + d <= 6 && !touched.has('w' + -d)) tries.push([0, { ...c, w: c.w + d }, d > 0 ? 'เพิ่มหมาป่า 1 ตัว' : 'ลดหมาป่า 1 ตัว', 'w' + d]);
+    for (const d of [-1, 1]) if (c.w + d >= 0 && c.w + d <= 9 && !touched.has('w' + -d)) tries.push([0, { ...c, w: c.w + d }, d > 0 ? 'เพิ่มหมาป่า 1 ตัว' : 'ลดหมาป่า 1 ตัว', 'w' + d]);
     for (const r of PICKABLE) if (!touched.has(r)) tries.push([c.on[r] ? 2 : 1, { ...c, on: { ...c.on, [r]: !c.on[r] } }, (c.on[r] ? 'เอาออก: ' : 'เพิ่ม: ') + ROLES[r].n, r]);
     const cost = x => { const e = problem(n, x); return (x.w + chosen(x).filter(isWolf).length < 1 ? 1000 : 0) + (e ? 100 + Math.max(0, x.w + chosen(x).reduce((a, r) => a + size(r), 0) - n) * 10 : 0) + Math.max(0, Math.abs(score(n, x)) - FAIR); };
     tries.sort((a, b) => cost(a[1]) - cost(b[1]) || a[0] - b[0] || Math.abs(score(n, a[1])) - Math.abs(score(n, b[1])));
@@ -294,7 +294,7 @@ function addPlayer(room, raw) {
 }
 
 // ---------- บอทสำหรับทดสอบ ----------
-const BOTS = ['สมชาย', 'ป้าแจ๋ว', 'ลุงดำ', 'น้องมิ้นต์', 'เฮียโต', 'เจ๊หมวย', 'พี่เบิร์ด', 'ตาหวัง', 'น้องฟ้า', 'ช่างเอก', 'ครูนก', 'หมวดเก่ง', 'ยายศรี', 'เสี่ยกบ', 'น้าต้อย', 'หนุ่ม', 'แพรว'];
+const BOTS = ['สมชาย', 'ป้าแจ๋ว', 'ลุงดำ', 'น้องมิ้นต์', 'เฮียโต', 'เจ๊หมวย', 'พี่เบิร์ด', 'ตาหวัง', 'น้องฟ้า', 'ช่างเอก', 'ครูนก', 'หมวดเก่ง', 'ยายศรี', 'เสี่ยกบ', 'น้าต้อย', 'หนุ่ม', 'แพรว', 'ลุงพล', 'ป้าติ๋ม', 'น้องพลอย', 'เสี่ยอ้วน', 'ครูแดง', 'พี่หนึ่ง', 'น้าหมู', 'ตาสม', 'ยายจันทร์', 'น้องเมย์', 'เฮียเล้ง', 'หมอก้อง', 'จ่าดำ'];
 const humans = room => room.players.filter(p => !p.bot && !p.gone);
 const solo = room => humans(room).length === 1 && room.players.some(p => p.bot); // ตัวช่วยเทสใช้ได้เฉพาะตอนไม่มีคนจริงคนอื่นอยู่ด้วย
 function addBot(room) {
@@ -596,7 +596,7 @@ function action(room, me, type, b) {
     case 'cfg':
       need(ph === 'lobby'); room.changes = null;
       if (b.auto) { c.custom = false; preset(room); }
-      if (Number.isInteger(b.w)) { c.w = Math.min(6, Math.max(0, b.w)); c.custom = true; }
+      if (Number.isInteger(b.w)) { c.w = Math.min(9, Math.max(0, b.w)); c.custom = true; }
       if (PICKABLE.includes(b.role)) { c.on = { ...c.on, [b.role]: !c.on[b.role] }; c.custom = true; }
       if (Object.hasOwn(TIMES, b.time) && (b.dir === 1 || b.dir === -1)) { const [lo, hi, st] = TIMES[b.time]; c.t[b.time] = Math.min(hi, Math.max(lo, c.t[b.time] + st * b.dir)); }
       break;
@@ -681,8 +681,15 @@ function view(room, me) {
 function bump(room) { room.v++; room.touched = Date.now(); for (const w of [...room.waiters]) w(); wakeBots(room); }
 
 // ---------- HTTP ----------
-const PAGE = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace('/*ROLES*/{}', () => JSON.stringify(ROLES)).replace('/*RELICS*/{}', () => JSON.stringify(RELICS));
-function json(res, status, body) { if (res.writableEnded || res.destroyed) return; res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); }
+const PAGE = Buffer.from(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace('/*ROLES*/{}', () => JSON.stringify(ROLES)).replace('/*RELICS*/{}', () => JSON.stringify(RELICS))), PAGE_GZ = zlib.gzipSync(PAGE);
+// บีบอัดก่อนส่ง วงใหญ่จะได้ไม่กินเน็ตมือถือ
+function send(res, status, head, buf, zipped) {
+  if (res.writableEnded || res.destroyed) return;
+  const gz = /\bgzip\b/.test(res.req.headers['accept-encoding'] || '') && buf.length > 900;
+  if (gz) { buf = zipped || zlib.gzipSync(buf, { level: 4 }); head['Content-Encoding'] = 'gzip'; }
+  res.writeHead(status, { ...head, Vary: 'Accept-Encoding', 'Content-Length': buf.length }); res.end(res.req.method === 'HEAD' ? undefined : buf);
+}
+function json(res, status, body) { send(res, status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(body))); }
 function readBody(req) {
   return new Promise((ok, no) => {
     let n = 0; const a = [];
@@ -701,8 +708,7 @@ async function handle(req, res) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (url === '/healthz') return json(res, 200, { ok: true });
     if (url === '/' || /^\/[A-Za-z]{4}\/?$/.test(url)) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
-      return res.end(req.method === 'HEAD' ? undefined : PAGE);
+      return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' }, PAGE, PAGE_GZ);
     }
     return json(res, 404, { error: 'ไม่เจอหน้านี้' });
   }
@@ -713,7 +719,7 @@ async function handle(req, res) {
     if (url === '/api/create') { cleanName(b.name); room = createRoom(); }
     else { room = rooms.get(String(b.code || '').trim().toUpperCase()); if (!room) throw new Bad('ไม่เจอห้องนี้ ดูรหัสอีกที', 404); }
     const p = addPlayer(room, b.name);
-    if (url === '/api/create' && Number.isInteger(b.bots)) for (let i = 0; i < Math.min(17, b.bots); i++) addBot(room);
+    if (url === '/api/create' && Number.isInteger(b.bots)) for (let i = 0; i < Math.min(MAX - 1, b.bots); i++) addBot(room);
     bump(room);
     return json(res, 200, { code: room.code, token: p.token, state: view(room, p) });
   }
