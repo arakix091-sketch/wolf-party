@@ -90,7 +90,7 @@ function balance(room) {
 function createRoom() {
   if (rooms.size >= 1000) throw new Bad('ตอนนี้ห้องเต็ม ลองใหม่อีกที', 503);
   let code; do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (rooms.has(code));
-  const room = { code, players: [], nextId: 1, host: null, cfg: { w: 1, on: {}, custom: false, t: { talk: 180, vote: 30, defend: 30, confirm: 20, night: 30 } }, phase: 'lobby', g: null, v: 1, say: { n: 0, t: '' }, waiters: new Set(), touched: Date.now(), timer: null, fn: null, endAt: 0, paused: null };
+  const room = { code, players: [], nextId: 1, host: null, cfg: { w: 1, on: {}, custom: false, t: { talk: 180, vote: 30, defend: 30, confirm: 20, night: 30 } }, phase: 'lobby', g: null, v: 1, say: { n: 0, t: '' }, waiters: new Set(), touched: Date.now(), timer: null, fn: null, endAt: 0, paused: null, botTimer: null, test: { role: '', peek: false } };
   rooms.set(code, room); return room;
 }
 function cleanName(s) {
@@ -99,7 +99,7 @@ function cleanName(s) {
   return s;
 }
 const newToken = () => randomBytes(18).toString('base64url');
-const online = p => Date.now() - p.seen < OFFLINE_MS;
+const online = p => p.bot || Date.now() - p.seen < OFFLINE_MS;
 function addPlayer(room, raw) {
   const name = cleanName(raw), same = room.players.find(p => p.name === name && !p.gone);
   if (same) { // เครื่องดับหรือเปิดเบราว์เซอร์ใหม่ พิมพ์ชื่อเดิมเพื่อกลับเข้าที่เดิม
@@ -113,6 +113,63 @@ function addPlayer(room, raw) {
   preset(room); return p;
 }
 
+// ---------- บอทสำหรับทดสอบ ----------
+const BOTS = ['สมชาย', 'ป้าแจ๋ว', 'ลุงดำ', 'น้องมิ้นต์', 'เฮียโต', 'เจ๊หมวย', 'พี่เบิร์ด', 'ตาหวัง', 'น้องฟ้า', 'ช่างเอก', 'ครูนก', 'หมวดเก่ง', 'ยายศรี', 'เสี่ยกบ', 'น้าต้อย', 'หนุ่ม', 'แพรว'];
+const humans = room => room.players.filter(p => !p.bot && !p.gone);
+const solo = room => humans(room).length === 1 && room.players.some(p => p.bot); // ตัวช่วยเทสใช้ได้เฉพาะตอนไม่มีคนจริงคนอื่นอยู่ด้วย
+function addBot(room) {
+  if (room.players.length >= MAX) throw new Bad(`ห้องเต็มแล้ว (${MAX} คน)`);
+  const name = BOTS.map(n => 'บอท' + n).find(n => !room.players.some(p => p.name === n)); if (!name) throw new Bad('เพิ่มบอทอีกไม่ได้แล้ว');
+  room.players.push({ id: room.nextId++, token: newToken(), name, role: null, alive: true, seen: 0, bot: true }); preset(room);
+}
+const pickOne = a => a[randomInt(a.length)], chance = n => randomInt(100) < n;
+// บอทตัวถัดไปที่ต้องกดอะไรสักอย่าง คืน [บอท, คำสั่ง, ข้อมูล]
+function botMove(room) {
+  const g = room.g, ph = room.phase; if (!g) return null;
+  const bots = room.players.filter(p => p.bot && !p.gone), live = bots.filter(p => p.alive);
+  if (ph === 'role') { const p = bots.find(x => !g.ready.has(x.id)); return p && [p, 'ready', {}]; }
+  if (ph === 'hunt') { const p = by(room, g.hunter); return p?.bot ? [p, 'shoot', { v: pickOne(living(room)).id }] : null; }
+  if (ph === 'vote') {
+    const todo = live.filter(x => g.vote[x.id] === undefined); if (!todo.length) return null;
+    const p = pickOne(todo);
+    const ok = living(room).filter(x => x !== p && !(isWolf(p.role) && isWolf(x.role)) && p.saw?.[x.id] !== false).map(x => x.id);
+    const known = ok.find(id => p.saw?.[id]), t = new Map(); for (const v of Object.values(g.vote)) if (ok.includes(v)) t.set(v, (t.get(v) || 0) + 1);
+    const lead = [...t].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return [p, 'vote', { v: known ?? (chance(12) || !ok.length ? 'skip' : lead && chance(65) ? lead : pickOne(ok)), day: g.day }];
+  }
+  if (ph === 'confirm') {
+    const p = live.find(x => x.id !== g.accused && g.vote[x.id] === undefined); if (!p) return null;
+    const saw = p.saw?.[g.accused], pal = isWolf(p.role) && isWolf(by(room, g.accused).role);
+    return [p, 'confirm', { v: saw === true ? 'yes' : saw === false || pal ? 'no' : chance(62) ? 'yes' : 'no', day: g.day }];
+  }
+  if (ph === 'night' && g.step && !g.step.sleep) {
+    const all = actors(room), lead = all.find(x => !x.bot && g.act[x.id]?.v) || all.find(x => g.act[x.id]?.v);
+    for (const p of all.filter(x => x.bot)) {
+      const a = g.act[p.id], step = g.step.id, j = job(room, p);
+      if (g.step.k === 'wolf' && a?.v && lead && !same(a.v, g.act[lead.id].v)) return [p, 'act', { step, v: g.act[lead.id].v }];
+      if (a?.done) continue;
+      if (j.look || a?.result) return [p, 'ack', { step }];
+      if (g.step.k === 'wolf' && lead) return [p, 'act', { step, v: g.act[lead.id].v, conv: chance(30) }];
+      if (j.x) { if (j.x.some(([x]) => x === 'heal') && chance(55)) return [p, 'act', { step, x: 'heal' }]; if (!j.o.length || !chance(20)) return [p, 'act', { step, x: 'none' }]; }
+      const fresh = p.saw ? j.o.filter(id => p.saw[id] === undefined) : j.o;
+      return [p, 'act', { step, v: shuffle(fresh.length >= j.n ? fresh : j.o).slice(0, j.n), conv: chance(30) }];
+    }
+  }
+  return null;
+}
+function wakeBots(room) { try { botClock(room); } catch (e) { console.error(e); } } // บอทพังต้องไม่ทำให้เซิร์ฟเวอร์ล้ม
+function botClock(room) {
+  if (room.botTimer || room.paused !== null || !botMove(room)) return;
+  const left = Math.max(0, room.endAt - Date.now()), n = room.players.filter(p => p.bot).length;
+  const wait = Math.min(room.phase === 'night' ? sec(2.5 + randomInt(25) / 10) : sec(0.4 + randomInt(10) / 10), left / (n + 2));
+  room.botTimer = setTimeout(() => {
+    room.botTimer = null; if (rooms.get(room.code) !== room || room.paused !== null) return;
+    const m = botMove(room); if (!m) return;
+    try { action(room, ...m); } catch (e) { if (!(e instanceof Bad)) console.error(e); }
+    bump(room);
+  }, wait);
+}
+
 // ---------- นาฬิกาและเสียงพากย์ ----------
 function arm(room, ms, fn) {
   clearTimeout(room.timer); room.fn = fn; room.paused = null; room.endAt = Date.now() + ms;
@@ -120,8 +177,9 @@ function arm(room, ms, fn) {
 }
 const sec = s => s * 1000 / SPEED;
 function disarm(room) { clearTimeout(room.timer); room.timer = null; room.fn = null; room.paused = null; }
-function phase(room, name, seconds, fn, say) { room.phase = name; if (say) speak(room, say); arm(room, sec(seconds), fn); }
-function speak(room, t) { room.say = { n: room.say.n + 1, t }; }
+function phase(room, name, seconds, fn, say, fx) { room.phase = name; if (say) speak(room, say, fx); arm(room, sec(seconds), fn); }
+// fx: เสียงประกอบที่เล่นก่อนพากย์ (howl หมาหอน, cock ไก่ขัน)
+function speak(room, t, fx) { room.say = { n: room.say.n + 1, t, fx }; }
 
 // ---------- เกม ----------
 const by = (room, id) => room.players.find(p => p.id === id);
@@ -131,8 +189,9 @@ function startGame(room) {
   const n = room.players.length, c = room.cfg, e = problem(n, c); if (e) throw new Bad(e);
   const deck = Array(c.w).fill('wolf'); for (const r of chosen(c)) for (let i = 0; i < size(r); i++) deck.push(r);
   while (deck.length < n) deck.push('vil');
-  const d = shuffle(deck);
-  room.players.forEach((p, i) => { Object.assign(p, { role: d[i], first: d[i], alive: true, notes: [], armor: d[i] === 'elder', notice: '', known: false }); });
+  const d = shuffle(deck), want = room.test.role, hi = room.players.findIndex(p => p.id === room.host), at = d.indexOf(want);
+  if (solo(room) && at >= 0) [d[hi], d[at]] = [d[at], d[hi]];
+  room.players.forEach((p, i) => { Object.assign(p, { role: d[i], first: d[i], alive: true, notes: [], armor: d[i] === 'elder', notice: '', known: false, saw: null }); });
   room.g = { day: 1, night: 0, deck: new Set(deck), ready: new Set(), vote: {}, act: {}, pick: {}, lovers: [], cult: new Set(), heal: true, poison: true, conv: true, prince: true, double: false, sick: false, lastGuard: null, lastHush: null, hush: null, hunters: [], log: [], win: null, step: null };
   phase(room, 'role', 30, startDay, 'แจกบทแล้ว ดูบทของตัวเองในมือถือ อย่าให้ใครเห็น');
 }
@@ -196,7 +255,7 @@ function proceed(room) {
 function startNight(room) {
   const g = room.g; g.night++; g.pick = {}; g.bite = []; g.useConv = false; g.hush = null; g.step = null;
   g.todo = CALLS.filter(([k, , , first]) => (k === 'lovers' ? g.deck.has('cupid') : k === 'wolf' ? true : g.deck.has(k)) && (!first || g.night === 1));
-  phase(room, 'night', 6, nextStep, 'เข้าสู่เวลากลางคืน ทุกคนหลับตา');
+  phase(room, 'night', 10, nextStep, 'เข้าสู่เวลากลางคืน ทุกคนหลับตา', 'howl');
 }
 function nextStep(room) {
   const g = room.g, c = g.todo.shift(); if (!c) return dawn(room);
@@ -285,7 +344,7 @@ function dawn(room) {
   g.dead = kill(room, dead); g.saved = saved; g.lastHush = k.spell ?? null; g.hush = k.spell !== undefined && by(room, k.spell).alive ? k.spell : null;
   if (g.hush !== null) g.log.push(`${N(g.hush)} ถูกห้ามพูด`);
   g.step = null; g.day++; g.then = 'day';
-  phase(room, 'morning', 15, proceed, `เช้าแล้ว ทุกคนลืมตา ${g.dead.length ? 'เมื่อคืน ' + g.dead.map(N).join(' และ ') + ' เสียชีวิต' : 'เมื่อคืนไม่มีใครเสียชีวิต'}`);
+  phase(room, 'morning', 17, proceed, `เช้าแล้ว ทุกคนลืมตา ${g.dead.length ? 'เมื่อคืน ' + g.dead.map(N).join(' และ ') + ' เสียชีวิต' : 'เมื่อคืนไม่มีใครเสียชีวิต'}`, 'cock');
 }
 
 function removePlayer(room, p) {
@@ -304,14 +363,14 @@ function removePlayer(room, p) {
     }
     if (room.phase === 'hunt' && g.hunter === p.id) proceed(room);
   }
-  if (room.host === p.id) { const r = room.players.filter(x => !x.gone), n = r.find(online) || r[0]; room.host = n ? n.id : null; }
+  if (room.host === p.id) { const r = humans(room), n = r.find(online) || r[0]; room.host = n ? n.id : null; }
 }
 function checkVote(room) {
   const g = room.g, ph = room.phase; if (ph !== 'vote' && ph !== 'confirm') return;
   if (living(room).every(p => g.vote[p.id] !== undefined || (ph === 'confirm' && p.id === g.accused))) (ph === 'vote' ? countVote : judge)(room);
 }
 const need = (ok, msg) => { if (!ok) throw new Bad(msg || 'ตอนนี้กดปุ่มนี้ไม่ได้แล้ว', 409); };
-const HOST = new Set(['cfg', 'start', 'skip', 'time', 'pause', 'kick', 'again', 'balance']);
+const HOST = new Set(['cfg', 'start', 'skip', 'time', 'pause', 'kick', 'again', 'balance', 'bots', 'test']);
 const SKIP = ['role', 'day', 'vote', 'count', 'defend', 'confirm', 'verdict', 'morning', 'hunt'];
 function action(room, me, type, b) {
   const g = room.g, ph = room.phase, c = room.cfg;
@@ -324,6 +383,13 @@ function action(room, me, type, b) {
       if (PICKABLE.includes(b.role)) { c.on = { ...c.on, [b.role]: !c.on[b.role] }; c.custom = true; }
       if (Object.hasOwn(TIMES, b.time) && (b.dir === 1 || b.dir === -1)) { const [lo, hi, st] = TIMES[b.time]; c.t[b.time] = Math.min(hi, Math.max(lo, c.t[b.time] + st * b.dir)); }
       break;
+    case 'bots': {
+      need(ph === 'lobby'); room.changes = null;
+      if (b.d === 1) addBot(room);
+      else { const p = room.players.filter(x => x.bot).pop(); need(p, 'ไม่มีบอทในห้อง'); removePlayer(room, p); }
+      break;
+    }
+    case 'test': need(solo(room), 'ใช้ได้เฉพาะตอนเล่นกับบอทคนเดียว'); if (typeof b.peek === 'boolean') room.test.peek = b.peek; if (b.role === '' || Object.hasOwn(ROLES, b.role)) room.test.role = b.role; break;
     case 'balance': need(ph === 'lobby' && room.players.length >= MIN, `ต้องมีอย่างน้อย ${MIN} คนก่อน`); room.changes = balance(room); break;
     case 'start': need(ph === 'lobby'); startGame(room); room.changes = null; break;
     case 'ready': need(ph === 'role'); g.ready.add(me.id); if (room.players.every(p => p.gone || g.ready.has(p.id))) startDay(room); break;
@@ -340,6 +406,7 @@ function action(room, me, type, b) {
       else {
         const v = [...new Set(Array.isArray(b.v) ? b.v : [])]; need(v.length === j.n && v.every(x => j.o.includes(x)), 'เลือกคนนี้ไม่ได้');
         const r = reveal(room, k, v[0]); if (r) me.notes.push(`คืนที่ ${g.night}: ${r}`);
+        if (k === 'seer' || k === 'appr') me.saw = { ...me.saw, [v[0]]: isWolf(by(room, v[0]).role) || by(room, v[0]).role === 'lycan' };
         g.act[me.id] = { v, conv: !!(j.conv && b.conv), result: r, done: !r };
       }
       checkStep(room); break;
@@ -367,8 +434,9 @@ function view(room, me) {
   const s = {
     code: room.code, v: room.v, phase: ph, me: me.id, host: room.host, cfg: { w: room.cfg.w, on: room.cfg.on, custom: room.cfg.custom, t: room.cfg.t },
     hostGone: !!by(room, room.host) && !online(by(room, room.host)), say: room.say, paused: room.paused !== null,
-    players: room.players.map(p => ({ id: p.id, name: p.name, alive: p.alive, gone: !!p.gone, on: online(p), role: g && knows(p) ? p.role : g && p.known ? p.known : null, first: end ? p.first : undefined }))
+    players: room.players.map(p => ({ id: p.id, name: p.name, alive: p.alive, gone: !!p.gone, on: online(p), bot: !!p.bot, role: g && knows(p) ? p.role : g && p.known ? p.known : null, first: end ? p.first : undefined }))
   };
+  if (isHost && solo(room)) { s.test = { ...room.test }; if (g && room.test.peek && !end) { s.test.all = room.players.map(p => [p.id, p.role]); s.test.log = g.log; } }
   const left = Math.max(0, room.paused ?? room.endAt - Date.now()) * SPEED;
   if (ph === 'lobby') { const n = room.players.length; s.problem = problem(n, room.cfg); s.score = score(n, room.cfg); s.fair = FAIR; s.changes = room.changes; return s; }
   s.day = g.day; s.night = g.night; s.notes = me.notes; s.notice = me.notice; s.hush = g.hush;
@@ -391,7 +459,7 @@ function view(room, me) {
   if (end) { s.win = g.win; s.log = g.log; s.lovers = g.lovers; s.cultists = [...g.cult]; }
   return s;
 }
-function bump(room) { room.v++; room.touched = Date.now(); for (const w of [...room.waiters]) w(); }
+function bump(room) { room.v++; room.touched = Date.now(); for (const w of [...room.waiters]) w(); wakeBots(room); }
 
 // ---------- HTTP ----------
 const PAGE = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace('/*ROLES*/{}', () => JSON.stringify(ROLES));
@@ -425,7 +493,9 @@ async function handle(req, res) {
     let room;
     if (url === '/api/create') { cleanName(b.name); room = createRoom(); }
     else { room = rooms.get(String(b.code || '').trim().toUpperCase()); if (!room) throw new Bad('ไม่เจอห้องนี้ ดูรหัสอีกที', 404); }
-    const p = addPlayer(room, b.name); bump(room);
+    const p = addPlayer(room, b.name);
+    if (url === '/api/create' && Number.isInteger(b.bots)) for (let i = 0; i < Math.min(17, b.bots); i++) addBot(room);
+    bump(room);
     return json(res, 200, { code: room.code, token: p.token, state: view(room, p) });
   }
   if (url === '/api/state') {
@@ -445,7 +515,7 @@ async function handle(req, res) {
   }
   json(res, 404, { error: 'ไม่เจอหน้านี้' });
 }
-setInterval(() => { for (const [c, r] of rooms) if (Date.now() - Math.max(r.touched, ...r.players.map(p => p.seen)) > 2 * 3600e3 || !r.players.some(p => !p.gone)) { disarm(r); rooms.delete(c); } }, 60000).unref();
+setInterval(() => { for (const [c, r] of rooms) if (Date.now() - Math.max(r.touched, ...r.players.map(p => p.seen)) > 2 * 3600e3 || !humans(r).length) { disarm(r); rooms.delete(c); } }, 60000).unref();
 
 const server = http.createServer((req, res) => handle(req, res).catch(e => { if (!(e instanceof Bad)) console.error(e); json(res, e.status || 500, { error: e instanceof Bad ? e.message : 'เซิร์ฟเวอร์สะดุด ลองใหม่อีกที' }); }));
 server.keepAliveTimeout = 65000;
