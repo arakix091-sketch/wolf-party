@@ -1,0 +1,9 @@
+{
+  "name": "wolf-party",
+  "version": "1.0.0",
+  "private": true,
+  "description": "หมาป่าวงเหล้า: เกมหมาป่าแบบห้องออนไลน์ มือถือใครมือถือมัน",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
